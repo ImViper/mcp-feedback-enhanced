@@ -34,15 +34,11 @@
         this.onError = options.onError || null;
         this.onConnectionStatusChange = options.onConnectionStatusChange || null;
 
-        // 標籤頁管理器引用
-        this.tabManager = options.tabManager || null;
-
         // 連線監控器引用
         this.connectionMonitor = options.connectionMonitor || null;
 
         // 待處理的提交
         this.pendingSubmission = null;
-        this.sessionUpdatePending = false;
 
         // 網路狀態檢測
         this.networkOnline = navigator.onLine;
@@ -73,7 +69,7 @@
         const wsUrl = protocol + '//' + host + '/ws';
 
         console.log('嘗試連接 WebSocket:', wsUrl);
-        const connectingMessage = window.i18nManager ? window.i18nManager.t('connectionMonitor.connecting') : '連接中...';
+        const connectingMessage = window.i18nManager ? window.i18nManager.t('connectionMonitor.connecting') : '連線中...';
         this.updateConnectionStatus('connecting', connectingMessage);
 
         try {
@@ -91,7 +87,7 @@
 
         } catch (error) {
             console.error('WebSocket 連接失敗:', error);
-            const connectionFailedMessage = window.i18nManager ? window.i18nManager.t('connectionMonitor.connectionFailed') : '連接失敗';
+            const connectionFailedMessage = window.i18nManager ? window.i18nManager.t('connectionMonitor.connectionFailed') : '連線失敗';
             this.updateConnectionStatus('error', connectionFailedMessage);
         }
     };
@@ -125,7 +121,7 @@
     WebSocketManager.prototype.handleOpen = function() {
         this.isConnected = true;
         this.connectionReady = false; // 等待連接確認
-        const connectedMessage = window.i18nManager ? window.i18nManager.t('connectionMonitor.connected') : '已連接';
+        const connectedMessage = window.i18nManager ? window.i18nManager.t('connectionMonitor.connected') : '已連線';
         this.updateConnectionStatus('connected', connectedMessage);
         console.log('WebSocket 連接已建立');
 
@@ -190,15 +186,10 @@
             this.connectionMonitor.stopMonitoring();
         }
 
-        // 處理不同的關閉原因
-        if (event.code === 4004) {
-            const noActiveSessionMessage = window.i18nManager ? window.i18nManager.t('connectionMonitor.noActiveSession') : '沒有活躍會話';
-            this.updateConnectionStatus('disconnected', noActiveSessionMessage);
-        } else {
-            const disconnectedMessage = window.i18nManager ? window.i18nManager.t('connectionMonitor.disconnected') : '已斷開';
-            this.updateConnectionStatus('disconnected', disconnectedMessage);
-            this.handleReconnection(event);
-        }
+        // 伺服器拒絕連線（含沒有活躍會話）都在 accept 前，瀏覽器只收到 1006，分不出原因
+        const disconnectedMessage = window.i18nManager ? window.i18nManager.t('connectionMonitor.disconnected') : '已斷線';
+        this.updateConnectionStatus('disconnected', disconnectedMessage);
+        this.handleReconnection(event);
 
         // 調用外部回調
         if (this.onClose) {
@@ -211,7 +202,7 @@
      */
     WebSocketManager.prototype.handleError = function(error) {
         console.error('WebSocket 錯誤:', error);
-        const connectionErrorMessage = window.i18nManager ? window.i18nManager.t('connectionMonitor.connectionError') : '連接錯誤';
+        const connectionErrorMessage = window.i18nManager ? window.i18nManager.t('connectionMonitor.connectionError') : '連線錯誤';
         this.updateConnectionStatus('error', connectionErrorMessage);
 
         // 調用外部回調
@@ -224,17 +215,8 @@
      * 處理重連邏輯
      */
     WebSocketManager.prototype.handleReconnection = function(event) {
-        // 會話更新導致的正常關閉，立即重連
-        if (event.code === 1000 && event.reason === '會話更新') {
-            console.log('🔄 會話更新導致的連接關閉，立即重連...');
-            this.sessionUpdatePending = true;
-            const self = this;
-            setTimeout(function() {
-                self.connect();
-            }, 200);
-        }
         // 檢查是否應該重連
-        else if (this.shouldAttemptReconnect(event)) {
+        if (this.shouldAttemptReconnect(event)) {
             this.reconnectAttempts++;
 
             // 改進的指數退避算法：基礎延遲 * 2^重試次數，加上隨機抖動
@@ -246,7 +228,7 @@
             console.log(Math.round(this.reconnectDelay / 1000) + '秒後嘗試重連... (第' + this.reconnectAttempts + '次)');
 
             // 更新狀態為重連中
-            const reconnectingTemplate = window.i18nManager ? window.i18nManager.t('connectionMonitor.reconnecting') : '重連中... (第{attempt}次)';
+            const reconnectingTemplate = window.i18nManager ? window.i18nManager.t('connectionMonitor.reconnecting') : '重新連線中... (第{attempt}次)';
             const reconnectingMessage = reconnectingTemplate.replace('{attempt}', this.reconnectAttempts);
             this.updateConnectionStatus('reconnecting', reconnectingMessage);
 
@@ -257,7 +239,7 @@
             }, this.reconnectDelay);
         } else if (this.reconnectAttempts >= this.maxReconnectAttempts) {
             console.log('❌ 達到最大重連次數，停止重連');
-            const maxReconnectMessage = window.i18nManager ? window.i18nManager.t('connectionMonitor.maxReconnectReached') : 'WebSocket 連接失敗，請刷新頁面重試';
+            const maxReconnectMessage = window.i18nManager ? window.i18nManager.t('connectionMonitor.maxReconnectReached') : 'WebSocket 連線失敗，請重新整理頁面重試';
             Utils.showMessage(maxReconnectMessage, Utils.CONSTANTS.MESSAGE_ERROR);
         }
     };
@@ -280,7 +262,6 @@
                 }
                 break;
             case 'heartbeat_response':
-                this.handleHeartbeatResponse();
                 // 記錄 pong 時間到監控器
                 if (this.connectionMonitor) {
                     this.connectionMonitor.recordPong();
@@ -320,15 +301,6 @@
                     self.pendingSubmission = null;
                 }
             }, 100);
-        }
-    };
-
-    /**
-     * 處理心跳回應
-     */
-    WebSocketManager.prototype.handleHeartbeatResponse = function() {
-        if (this.tabManager) {
-            this.tabManager.updateLastActivity();
         }
     };
 
@@ -375,7 +347,6 @@
 
                 self.send({
                     type: 'heartbeat',
-                    tabId: self.tabManager ? self.tabManager.getTabId() : null,
                     timestamp: Date.now()
                 });
             }
@@ -447,8 +418,8 @@
 
             // 更新連接狀態
             const offlineMessage = window.i18nManager ?
-                window.i18nManager.t('connectionMonitor.offline', '網路已斷開') :
-                '網路已斷開';
+                window.i18nManager.t('connectionMonitor.offline', '網路已斷線') :
+                '網路已斷線';
             self.updateConnectionStatus('offline', offlineMessage);
         });
     };
@@ -557,8 +528,8 @@
                 
                 // 顯示超時訊息
                 const timeoutMessage = window.i18nManager ?
-                    window.i18nManager.t('sessionTimeout.triggered', '會話已超時，程序即將關閉') :
-                    '會話已超時，程序即將關閉';
+                    window.i18nManager.t('sessionTimeout.triggered', '會話已逾時，程式即將關閉') :
+                    '會話已逾時，程式即將關閉';
                 Utils.showMessage(timeoutMessage, Utils.CONSTANTS.MESSAGE_WARNING);
                 
                 // 延遲關閉，讓用戶看到訊息

@@ -1,7 +1,6 @@
 {
     "app": {
         "title": "MCP Interactive Feedback System",
-        "subtitle": "AI Assistant Interactive Feedback Platform",
         "projectDirectory": "Project Directory",
         "clickToCopyPath": "Click to copy full path",
         "clickToCopySessionId": "Click to copy full session ID",
@@ -11,10 +10,12 @@
         "sessionIdCopyFailed": "Failed to copy session ID",
         "updateFailed": "Failed to update content, please manually refresh the page to view new AI work summary"
     },
+    "waitingPage": {
+        "description": "Interactive feedback collection tool (Web UI)",
+        "status": "Waiting for an MCP service call to create a feedback session..."
+    },
     "tabs": {
         "summary": "📋 AI Summary",
-        "commands": "⚡ Commands",
-        "command": "⚡ Commands",
         "sessions": "📋 Session Management",
         "settings": "⚙️ Settings",
         "combined": "📝 Workspace",
@@ -28,20 +29,9 @@
         "detailedPlaceholder": "Please enter your feedback here...\n\n💡 Tips:\n• Press Ctrl+Enter/Cmd+Enter (numpad supported) for quick submit\n• Press Ctrl+I/Cmd+I to focus input box\n• Press Ctrl+V/Cmd+V to paste clipboard images directly",
         "imageLabel": "Image Attachments (Optional)",
         "imageUploadText": "📎 Click to select images or drag and drop images here\nSupports PNG, JPG, JPEG, GIF, BMP, WebP formats",
-        "submit": "✅ Submit Feedback",
-        "uploading": "Uploading...",
-        "dragdrop": "Drag and drop images here or click to upload",
-        "selectfiles": "Select Files",
-        "processing": "Processing...",
-        "success": "Feedback submitted successfully!",
-        "error": "Error submitting feedback",
-        "shortcuts": {
-            "submit": "Ctrl+Enter to submit (Cmd+Enter on Mac, numpad supported)",
-            "clear": "Ctrl+Delete to clear (Cmd+Delete on Mac)",
-            "paste": "Ctrl+V to paste images (Cmd+V on Mac)"
-        },
         "submitSuccess": "Feedback submitted successfully!",
         "submittedWaiting": "Feedback submitted, waiting for next MCP call...",
+        "completed": "Session completed",
         "waitingForUser": "Waiting for user feedback...",
         "alreadySubmitted": "Feedback already submitted, please wait for next MCP call",
         "processingFeedback": "Processing, please wait",
@@ -53,68 +43,11 @@
         "copyFailed": "Failed to copy",
         "provideTextOrImage": "Please provide feedback text or upload an image"
     },
-    "summary": {
-        "title": "📋 AI Work Summary",
-        "description": "Below is the work summary completed by the AI assistant. Please review carefully and provide your feedback.",
-        "placeholder": "AI work summary will be displayed here...",
-        "empty": "No summary content available",
-        "lastupdate": "Last updated",
-        "refresh": "Refresh"
-    },
-    "commands": {
-        "title": "⚡ Command Execution",
-        "description": "Execute commands here to verify results or collect more information. Commands will be executed in the project directory.",
-        "inputLabel": "Command Input",
-        "placeholder": "Enter command to execute...",
-        "execute": "▶️ Execute",
-        "runButton": "▶️ Execute",
-        "clear": "Clear",
-        "output": "Command Output",
-        "outputLabel": "Command Output",
-        "running": "Running...",
-        "completed": "Completed",
-        "error": "Execution Error",
-        "history": "Command History",
-        "notConnected": "WebSocket not connected, cannot execute command",
-        "emptyCommand": "Please enter a command",
-        "sendFailed": "Failed to send command",
-        "executing": "Executing..."
-    },
-    "command": {
-        "title": "⚡ Command Execution",
-        "inputLabel": "Command Input",
-        "placeholder": "Enter command to execute...",
-        "execute": "▶️ Execute",
-        "runButton": "▶️ Execute",
-        "clear": "Clear",
-        "output": "Command Output",
-        "running": "Running...",
-        "completed": "Completed",
-        "error": "Execution Error",
-        "history": "Command History",
-        "autoCommand": {
-            "title": "🤖 Auto Command Settings",
-            "description": "Configure commands to execute automatically at specific times",
-            "enabled": "Enable Auto Commands",
-            "onNewSession": "Execute on New Session",
-            "onNewSessionPlaceholder": "e.g., pwd or git status",
-            "onFeedbackSubmit": "Execute on Feedback Submit",
-            "onFeedbackSubmitPlaceholder": "e.g., echo 'Feedback submitted'",
-            "testOnNewSession": "Test New Session Command",
-            "testOnFeedbackSubmit": "Test Feedback Submit Command",
-            "help": "These commands will execute automatically at the corresponding times. Leave empty to skip execution."
-        },
-        "autoSettings": {
-            "exampleNewSession": "💡 Example: pwd, git status, ls -la",
-            "exampleFeedback": "💡 Example: date, echo \"Done\", git log -1"
-        }
-    },
     "combined": {
         "summaryTitle": "📋 AI Work Summary",
         "feedbackTitle": "💬 Provide Feedback"
     },
     "settingsUI": {
-        "title": "⚙️ Settings",
         "language": "🌍 Language",
         "currentLanguage": "Current Language",
         "languageDesc": "Select interface display language",
@@ -125,20 +58,11 @@
         "combinedVerticalDesc": "AI summary on top, feedback input below, suitable for standard screens",
         "combinedHorizontal": "Horizontal Layout",
         "combinedHorizontalDesc": "AI summary on left, feedback input on right, suitable for widescreen displays",
-        "autoClose": "Auto Close Page",
-        "autoCloseDesc": "Automatically close page after submitting feedback",
-        "theme": "Theme",
-        "notifications": "Notifications",
         "advanced": "🔧 Advanced Settings",
-        "save": "Save Settings",
         "reset": "Reset Settings",
         "resetDesc": "Clear all saved settings and restore to default state",
-        "resetConfirm": "Are you sure you want to reset all settings? This will clear all saved preferences.",
-        "resetSuccess": "Settings have been reset to default values",
-        "resetError": "Error occurred while resetting settings",
-        "timeout": "Connection Timeout (seconds)",
-        "autorefresh": "Auto Refresh",
-        "debug": "Debug Mode",
+        "resetConfirm": "Are you sure you want to reset all settings?",
+        "autoCommitNoPrompt": "Please select a prompt as auto-submit content first",
         "sessionTimeoutTitle": "⏱️ Session Timeout Settings",
         "sessionTimeoutEnable": "Enable Session Timeout",
         "sessionTimeoutEnableDesc": "When enabled, the session will automatically close after the specified time",
@@ -151,19 +75,16 @@
         "zh-CN": "简体中文",
         "en": "English"
     },
-    "themes": {
-        "dark": "Dark",
-        "light": "Light",
-        "auto": "Auto"
-    },
     "timeUnits": {
+        "second": "second",
+        "minute": "minute",
+        "hour": "hour",
         "seconds": "seconds",
         "minutes": "minutes",
         "hours": "hours",
         "days": "days",
         "ago": "ago",
-        "justNow": "just now",
-        "about": "about"
+        "justNow": "just now"
     },
     "status": {
         "connected": "Connected",
@@ -184,28 +105,8 @@
             "message": "Waiting for next MCP call"
         },
         "completed": {
-            "title": "Completed",
-            "message": "Session completed"
+            "title": "Completed"
         }
-    },
-    "notifications": {
-        "feedback_sent": "Feedback sent",
-        "command_executed": "Command executed",
-        "settings_saved": "Settings saved",
-        "connection_lost": "Connection lost",
-        "connection_restored": "Connection restored"
-    },
-    "connection": {
-        "waiting": "Connected - Waiting for feedback",
-        "submitted": "Connected - Feedback submitted",
-        "processing": "Connected - Processing"
-    },
-    "errors": {
-        "connection_failed": "Connection failed",
-        "upload_failed": "Upload failed",
-        "command_failed": "Command execution failed",
-        "invalid_input": "Invalid input",
-        "timeout": "Request timeout"
     },
     "buttons": {
         "ok": "OK",
@@ -213,26 +114,11 @@
         "submit": "✅ Submit Feedback",
         "processing": "Processing...",
         "submitted": "Submitted",
-        "retry": "Retry",
-        "close": "Close",
-        "upload": "Upload",
-        "download": "Download"
+        "close": "Close"
     },
     "sessionTimeout": {
-        "timeout": "⏰ Session has timed out, interface will close automatically",
-        "timeoutWarning": "Session is about to timeout",
-        "timeoutDescription": "Due to prolonged inactivity, the session has timed out. The interface will automatically close in 3 seconds.",
-        "closing": "Closing...",
+        "triggered": "Session timed out, the program will close",
         "label": "Session Timeout:"
-    },
-    "autoRefresh": {
-        "enable": "Auto Detect",
-        "seconds": "seconds",
-        "disabled": "Disabled",
-        "enabled": "Detecting",
-        "checking": "Checking",
-        "detected": "Detected",
-        "error": "Failed"
     },
     "sessionManagement": {
         "title": "Session Management",
@@ -242,8 +128,6 @@
         "statistics": "Statistics",
         "sessionId": "Session ID",
         "status": "Status",
-        "activeTime": "Active Time",
-        "switchSession": "Switch Session",
         "viewDetails": "View Details",
         "refresh": "Refresh",
         "noHistory": "No session history",
@@ -254,9 +138,6 @@
         "aiSummary": "AI Summary",
         "noSummary": "No summary",
         "loading": "Loading...",
-        "collapsePanel": "Collapse Panel",
-        "expandPanel": "Expand Panel",
-        "sessionPanel": "Session",
         "sessionDetails": {
             "title": "Session Details",
             "close": "Close",
@@ -264,17 +145,25 @@
             "projectDirectory": "Project Directory",
             "summary": "Summary",
             "noSummary": "No summary available",
-            "unknown": "Unknown"
+            "unknown": "Unknown",
+            "inProgress": "In progress",
+            "noData": "No session data to display",
+            "content": "Content",
+            "characters": "{count} characters",
+            "recordingDisabled": "Content recording disabled (privacy settings)",
+            "copySummary": "Copy summary",
+            "copyMessage": "Copy message content",
+            "summaryCopied": "Summary copied to clipboard",
+            "messageCopied": "Message copied to clipboard",
+            "copyFailed": "Copy failed, please copy manually"
         },
         "copySessionContent": "Copy Session Content",
-        "copyUserContent": "Copy User Content",
-        "exportSession": "Export This Session"
+        "copyUserContent": "Copy User Content"
     },
     "sessionHistory": {
         "management": {
             "title": "📚 Session History Management",
             "retentionPeriod": "Retention Period",
-            "retentionHours": "hours",
             "export": "Export",
             "clear": "Clear",
             "exportAll": "Export All",
@@ -282,6 +171,7 @@
             "exportSingle": "Export This Session",
             "confirmClear": "Are you sure you want to clear all session history?",
             "exportSuccess": "Session history exported successfully",
+            "exportSingleSuccess": "Session exported successfully",
             "clearSuccess": "Session history cleared successfully",
             "clearTitle": "Clear all session history records",
             "description": "Manage locally stored session history records, including retention period settings and data export functionality",
@@ -294,8 +184,7 @@
             "24hours": "24 hours",
             "72hours": "72 hours",
             "168hours": "7 days",
-            "720hours": "30 days",
-            "custom": "Custom"
+            "720hours": "30 days"
         },
         "userMessages": {
             "title": "User Message Recording",
@@ -326,11 +215,24 @@
         },
         "noActiveSession": "No active session data",
         "sessionNotFound": "Session data not found",
+        "sessionManagerNotInit": "Session manager is not initialized",
         "currentSession": {
             "noData": "No current session data",
             "noUserMessages": "Current session has no user message records",
             "copyFailed": "Copy failed, please try again",
-            "dataManagerNotInit": "Data manager not initialized"
+            "dataManagerNotInit": "Data manager not initialized",
+            "copySuccess": "Current session content copied to clipboard",
+            "userContentCopySuccess": "Current user content copied to clipboard",
+            "copyFailedManual": "Copy failed, please copy manually"
+        },
+        "copyContent": {
+            "sessionTitle": "MCP Feedback Enhanced - Current Session",
+            "userTitle": "MCP Feedback Enhanced - User Messages",
+            "message": "Message {index}",
+            "hasContent": "Has content",
+            "yes": "Yes",
+            "no": "No",
+            "rawData": "Raw data"
         }
     },
     "connectionMonitor": {
@@ -340,13 +242,10 @@
         "reconnecting": "Reconnecting... (attempt {attempt})",
         "connectionFailed": "Connection failed",
         "connectionError": "Connection error",
-        "noActiveSession": "No active session",
         "maxReconnectReached": "WebSocket connection failed, please refresh the page to retry",
         "latency": "Latency",
         "connectionTime": "Connection Time",
         "reconnectCount": "Reconnects",
-        "messageCount": "Messages",
-        "sessionCount": "Sessions",
         "statusText": "Status",
         "waiting": "Waiting",
         "times": "times",
@@ -360,18 +259,13 @@
         "metrics": {
             "messages": "Messages",
             "latencyMs": "Latency",
-            "sessions": "Sessions",
-            "reconnects": "Reconnects"
+            "sessions": "Sessions"
         },
-        "unknown": "Unknown"
+        "unknown": "Unknown",
+        "offline": "Network disconnected"
     },
     "stats": {
         "detailedStats": "Detailed Statistics"
-    },
-
-    "dynamic": {
-        "aiSummary": "Test Web UI Functionality\n\n🎯 **Test Items:**\n- Web UI server startup and operation\n- WebSocket real-time communication\n- Feedback submission functionality\n- Image upload and preview\n- Command execution functionality\n- Smart Ctrl+V image pasting\n- Multi-language interface functionality\n\n📋 **Test Steps:**\n1. Test image upload (drag-drop, file selection, clipboard)\n2. Press Ctrl+V in text box to test smart pasting\n3. Try switching languages (Traditional Chinese/Simplified Chinese/English)\n4. Test command execution functionality\n5. Submit feedback and images\n\nPlease test these features and provide feedback!",
-        "terminalWelcome": "Welcome to Interactive Feedback Terminal\n========================================\nProject Directory: {sessionId}\nEnter commands and press Enter or click Execute button\nSupported commands: ls, dir, pwd, cat, type, etc.\n\n$ "
     },
     "prompts": {
         "management": {
@@ -391,6 +285,7 @@
             "autoSubmitSet": "Set as auto submit prompt: ",
             "autoSubmitCancelled": "Auto submit setting cancelled",
             "notFound": "Prompt not found",
+            "nameExists": "A prompt with this name already exists",
             "addSuccess": "Prompt added successfully",
             "updateSuccess": "Prompt updated successfully",
             "deleteSuccess": "Prompt deleted successfully"
@@ -424,14 +319,9 @@
         }
     },
     "about": {
-        "title": "ℹ️ About",
-        "description": "A powerful MCP server that provides human-in-the-loop feedback functionality for AI-assisted development tools. Features a Web UI interface with rich capabilities including image upload, command execution, and multi-language support.",
-        "appInfo": "Application Information",
-        "version": "Version",
-        "projectLinks": "Project Links",
+        "description": "An MCP server that establishes feedback-oriented development workflows, providing Web UI and Desktop Application dual interface options. By guiding AI to confirm with users rather than making speculative operations, it inserts human checkpoints into long-running tasks, reducing drift and rework.",
         "githubProject": "GitHub Project",
         "visitGithub": "Visit GitHub",
-        "contact": "Contact & Support",
         "discordSupport": "Discord Support",
         "joinDiscord": "Join Discord",
         "contactDescription": "For technical support, issue reports, or feature suggestions, please contact us through Discord community or GitHub Issues.",
@@ -454,9 +344,7 @@
             "base64Warning": "⚠️ Increases transmission size",
             "compatibilityHint": "💡 Images not recognized correctly?",
             "enableBase64Hint": "Try enabling Base64 compatibility mode"
-        },
-        "sizeLimitExceeded": "Image {filename} size is {size}, exceeds {limit} limit!",
-        "sizeLimitExceededAdvice": "Consider compressing the image with editing software before uploading, or adjust the image size limit settings."
+        }
     },
     "autoSubmit": {
         "title": "⏰ Auto Timed Submit",
@@ -471,12 +359,16 @@
         "status": "Current Status",
         "enabled": "Enabled",
         "disabled": "Disabled",
+        "enabledWithTimeout": "Enabled ({seconds}s)",
         "executing": "Executing auto submit...",
         "countdownLabel": "Submit Countdown",
         "pauseCountdown": "Pause Countdown",
         "resumeCountdown": "Resume Countdown",
-        "paused": "Auto submit paused",
-        "autoCommitNoPrompt": "Please select a prompt as auto-submit content first"
+        "paused": "Auto submit paused: {reason}",
+        "promptIdMismatch": "Prompt ID mismatch",
+        "promptNotAutoSubmit": "The prompt is not set for auto submit",
+        "timeoutTooShort": "Auto submit time must be at least 1 second",
+        "timeoutTooLong": "Auto submit time cannot exceed 24 hours"
     },
     "audio": {
         "notification": {
@@ -495,7 +387,6 @@
             "notificationDing": "Notification Ding",
             "softChime": "Soft Chime",
             "default": "Default",
-            "customAudio": "Custom Audio",
             "noCustomAudios": "No custom audio files uploaded yet",
             "created": "Created",
             "format": "Format",
@@ -511,7 +402,12 @@
             "enabledChanged": "Audio notification settings updated",
             "audioSelected": "Audio selected",
             "testPlaying": "Playing test audio",
-            "audioNotFound": "Selected audio not found"
+            "audioNotFound": "Selected audio not found",
+            "unsupportedFormat": "Unsupported audio file format",
+            "nameExists": "An audio with this name already exists",
+            "invalidVolume": "Volume must be between 0 and 100",
+            "play": "Play",
+            "delete": "Delete"
         }
     },
     "notification": {
@@ -548,6 +444,7 @@
             "testBody": "This is a test notification, it will close automatically in 5 seconds",
             "notSupported": "Your browser does not support notifications",
             "permissionRequired": "Please grant notification permission first",
+            "testFailed": "Failed to send test notification",
             "criticalTitle": "MCP Feedback - Warning"
         }
     },
@@ -573,7 +470,7 @@
         "cleaned": "Session cleaned",
         "feedbackSubmitted": "Feedback submitted successfully",
         "userMessageRecorded": "User message recorded",
-        "historySaved": "Session history saved ({{count}} sessions)",
+        "historySaved": "Session history saved ({count} sessions)",
         "historyLoaded": "Session history loaded"
     },
     "settingsAPI": {
@@ -599,14 +496,14 @@
     "prompt": {
         "saved": "Prompt saved",
         "deleted": "Prompt deleted",
-        "applied": "Prompt applied: {{name}}",
+        "applied": "Prompt applied: {name}",
         "importSuccess": "Prompts imported successfully",
         "importFailed": "Prompts import failed",
         "exportSuccess": "Prompts exported successfully",
         "validationFailed": "Prompt validation failed"
     },
     "error": {
-        "generic": "An error occurred: {{error}}",
+        "generic": "An error occurred: {error}",
         "network": "Network error",
         "server": "Server error",
         "timeout": "Operation timed out",
@@ -615,17 +512,8 @@
         "userMessageFailed": "Failed to add user message",
         "getSessionsFailed": "Failed to get sessions",
         "getLogLevelFailed": "Failed to get log level",
-        "command": "Command execution error",
         "resourceCleanup": "Resource cleanup error",
         "processing": "Processing error"
-    },
-    "commandStatus": {
-        "executing": "Executing command...",
-        "completed": "Command completed",
-        "failed": "Command failed",
-        "outputReceived": "Output received",
-        "invalid": "Invalid command",
-        "error": "Command execution error"
     },
     "utils": {
         "copySuccess": "Copied to clipboard",
@@ -634,7 +522,8 @@
     "fileUpload": {
         "fileSizeExceeded": "Image size exceeds limit ({limit}): {filename}",
         "maxFilesExceeded": "Maximum {maxFiles} files can be uploaded",
-        "processingFailed": "File processing failed, please retry"
+        "processingFailed": "File processing failed, please retry",
+        "removeImage": "Remove image"
     },
     "aria": {
         "toggleAutoSubmit": "Toggle auto submit",

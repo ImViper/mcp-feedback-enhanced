@@ -47,8 +47,9 @@ uv.lock
 .mcp_feedback_settings.json
 test_reports/
 
-# Temporary test files
-test_*.py
+# Temporary ad-hoc test scripts at repo root only.
+# Must not match the tests/ suite — regression tests belong in the repo.
+/test_*.py
 
 # User configuration files
 ui_settings.json
@@ -77,6 +78,9 @@ src-tauri/gen/
 src-tauri/target/bundle/
 src-tauri/target/release/bundle/
 
+# WebView2 user data the desktop shell creates next to its exe when run from the repo
+*.WebView2/
+
 # Node.js (if using Tauri with frontend framework)
 node_modules/
 package-lock.json
@@ -85,3 +89,14 @@ yarn.lock
 # Temporary build files
 *.tmp
 *.temp
+
+# 發版 workflow（publish.yml）每次重新產生的發布說明
+/highlights.txt
+/release_body.md
+
+
+.claude/
+.gitnexus/
+AGENTS.md
+CLAUDE.md
+.omc/

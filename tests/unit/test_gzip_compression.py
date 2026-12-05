@@ -24,10 +24,6 @@ from mcp_feedback_enhanced.web.utils.compression_config import (
     CompressionManager,
     get_compression_manager,
 )
-from mcp_feedback_enhanced.web.utils.compression_monitor import (
-    CompressionMonitor,
-    get_compression_monitor,
-)
 
 
 class TestCompressionConfig:
@@ -97,6 +93,10 @@ class TestCompressionConfig:
         api_headers = config.get_cache_headers("/api/feedback")
         assert "no-cache" in api_headers["Cache-Control"]
 
+        # 啟用 API 快取時只給瀏覽器存：API 要 token，不能進共用快取（#270）
+        cached = CompressionConfig(api_cache_max_age=60).get_cache_headers("/api/x")
+        assert cached["Cache-Control"] == "private, max-age=60"
+
         # 其他路徑
         other_headers = config.get_cache_headers("/feedback")
         assert "no-cache" in other_headers["Cache-Control"]
@@ -146,84 +146,6 @@ class TestCompressionManager:
         assert stats["requests_total"] == 0
         assert stats["requests_compressed"] == 0
         assert stats["compression_ratio"] == 0.0
-
-
-class TestCompressionMonitor:
-    """測試壓縮監控器"""
-
-    def test_monitor_initialization(self):
-        """測試監控器初始化"""
-        monitor = CompressionMonitor()
-
-        assert monitor.max_metrics == 1000
-        assert len(monitor.metrics) == 0
-        assert len(monitor.path_stats) == 0
-
-    def test_record_request(self):
-        """測試請求記錄"""
-        monitor = CompressionMonitor()
-
-        monitor.record_request(
-            path="/static/css/style.css",
-            original_size=2000,
-            compressed_size=1200,
-            response_time=0.05,
-            content_type="text/css",
-            was_compressed=True,
-        )
-
-        assert len(monitor.metrics) == 1
-        metric = monitor.metrics[0]
-        assert metric.path == "/static/css/style.css"
-        assert metric.compression_ratio == 40.0  # (2000-1200)/2000 * 100
-
-        # 檢查路徑統計
-        path_stats = monitor.get_path_stats()
-        assert "/static/css/style.css" in path_stats
-        assert path_stats["/static/css/style.css"]["requests"] == 1
-        assert path_stats["/static/css/style.css"]["compressed_requests"] == 1
-
-    def test_get_summary(self):
-        """測試摘要統計"""
-        monitor = CompressionMonitor()
-
-        # 記錄多個請求
-        monitor.record_request(
-            "/static/css/style.css", 2000, 1200, 0.05, "text/css", True
-        )
-        monitor.record_request(
-            "/static/js/app.js", 3000, 1800, 0.08, "application/javascript", True
-        )
-        monitor.record_request(
-            "/api/feedback", 500, 500, 0.02, "application/json", False
-        )
-
-        summary = monitor.get_summary()
-
-        assert summary.total_requests == 3
-        assert summary.compressed_requests == 2
-        assert abs(summary.compression_percentage - 66.67) < 0.01  # 2/3 * 100 (約)
-        assert (
-            summary.bandwidth_saved == 2000
-        )  # (2000-1200) + (3000-1800) + 0 = 800 + 1200 + 0 = 2000
-
-    def test_export_stats(self):
-        """測試統計導出"""
-        monitor = CompressionMonitor()
-
-        monitor.record_request(
-            "/static/css/style.css", 2000, 1200, 0.05, "text/css", True
-        )
-
-        exported = monitor.export_stats()
-
-        assert "summary" in exported
-        assert "top_compressed_paths" in exported
-        assert "path_stats" in exported
-        assert "content_type_stats" in exported
-
-        assert exported["summary"]["total_requests"] == 1
-        assert exported["summary"]["compressed_requests"] == 1
 
 
 class TestGzipIntegration:
@@ -300,8 +222,7 @@ class TestGzipIntegration:
         response = client.get("/test-large", headers={"Accept-Encoding": "identity"})
 
         assert response.status_code == 200
-        # 當明確要求不壓縮時，應該不會有 gzip 編碼
-        # 注意：某些情況下 FastAPI 仍可能壓縮，這是正常行為
+        assert "content-encoding" not in response.headers
 
 
 class TestWebSocketCompatibility:
@@ -315,11 +236,6 @@ class TestWebSocketCompatibility:
         # WebSocket 路徑應該被排除
         assert config.should_exclude_path("/ws") == True
         assert config.should_exclude_path("/api/ws") == True
-
-        # 確保 WebSocket 不會被壓縮配置影響
-        assert not config.should_compress(
-            "application/json", 1000
-        ) or config.should_exclude_path("/ws")
 
 
 @pytest.mark.asyncio
@@ -346,17 +262,44 @@ async def test_compression_performance():
     assert decompressed_data == json_data
 
 
+class TestGzipLevelFromEnv:
+    """MCP_GZIP_LEVEL 要真的傳到 WebUIManager 的 GZipMiddleware"""
+
+    def _gzipped_size(self, monkeypatch, level: str) -> tuple[int, int]:
+        from mcp_feedback_enhanced.web import main as web_main
+        from mcp_feedback_enhanced.web.utils import compression_config
+
+        monkeypatch.setenv("MCP_TEST_MODE", "true")
+        monkeypatch.setenv("MCP_WEB_HOST", "127.0.0.1")
+        monkeypatch.setenv("MCP_WEB_PORT", "0")
+        monkeypatch.setenv("MCP_GZIP_LEVEL", level)
+        # 全域 CompressionManager 只在第一次取用時讀環境變數
+        monkeypatch.setattr(compression_config, "_compression_manager", None)
+
+        manager = web_main.WebUIManager()
+        gzip_options = [
+            m.kwargs for m in manager.app.user_middleware if m.cls is GZipMiddleware
+        ]
+        response = TestClient(
+            manager.app, base_url=f"http://127.0.0.1:{manager.port}"
+        ).get("/static/css/styles.css", headers={"Accept-Encoding": "gzip"})
+        assert response.headers["content-encoding"] == "gzip"
+        return gzip_options[0]["compresslevel"], int(response.headers["content-length"])
+
+    def test_level_reaches_middleware_and_changes_size(self, monkeypatch):
+        fast_level, fast_size = self._gzipped_size(monkeypatch, "1")
+        best_level, best_size = self._gzipped_size(monkeypatch, "9")
+
+        assert (fast_level, best_level) == (1, 9)
+        assert best_size < fast_size
+
+
 def test_global_instances():
     """測試全域實例"""
     # 測試壓縮管理器全域實例
     manager1 = get_compression_manager()
     manager2 = get_compression_manager()
     assert manager1 is manager2
-
-    # 測試壓縮監控器全域實例
-    monitor1 = get_compression_monitor()
-    monitor2 = get_compression_monitor()
-    assert monitor1 is monitor2
 
 
 if __name__ == "__main__":

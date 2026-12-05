@@ -3,8 +3,6 @@
 Web UI 單元測試
 """
 
-import time
-
 import pytest
 
 from tests.fixtures.test_data import TestData
@@ -52,28 +50,6 @@ class TestWebUIManager:
         current_session = web_ui_manager.get_current_session()
         assert current_session.session_id == session_id_2
         assert current_session.summary == "第二個會話"
-
-    def test_global_tabs_management(self, web_ui_manager):
-        """測試全局標籤頁管理"""
-        # 測試初始狀態
-        assert web_ui_manager.get_global_active_tabs_count() == 0
-
-        # 模擬添加活躍標籤頁
-        tab_info = {"timestamp": time.time(), "last_seen": time.time()}
-        web_ui_manager.global_active_tabs["tab-1"] = tab_info
-
-        assert web_ui_manager.get_global_active_tabs_count() == 1
-
-        # 測試過期標籤頁清理
-        old_tab_info = {
-            "timestamp": time.time() - 120,  # 2分鐘前
-            "last_seen": time.time() - 120,
-        }
-        web_ui_manager.global_active_tabs["tab-old"] = old_tab_info
-
-        # 獲取計數時應該自動清理過期標籤頁
-        count = web_ui_manager.get_global_active_tabs_count()
-        assert count == 1  # 只剩下有效的標籤頁
 
 
 class TestWebFeedbackSession:
@@ -162,49 +138,76 @@ class TestWebFeedbackSession:
         assert session.settings == TestData.SAMPLE_FEEDBACK["settings"]
         assert session.status == SessionStatus.FEEDBACK_SUBMITTED
 
+    @pytest.mark.asyncio
+    async def test_second_submission_is_ignored(self, test_project_dir):
+        """重新整理後再送：等待端只讀第一次，第二次不得覆寫回饋或推進狀態"""
+        from mcp_feedback_enhanced.web.models import (
+            SessionStatus,
+            WebFeedbackSession,
+        )
+
+        class FakeWebSocket:
+            def __init__(self):
+                self.sent = []
+
+            async def send_json(self, data):
+                self.sent.append(data)
+
+        session = WebFeedbackSession(
+            "test-session", str(test_project_dir), TestData.SAMPLE_SESSION["summary"]
+        )
+        session.websocket = FakeWebSocket()
+        await session.submit_feedback("第一次", [], {"a": 1})
+        session.websocket.sent.clear()
+
+        await session.submit_feedback("第二次", [{"name": "x.png"}], {"b": 2})
+
+        assert session.feedback_result == "第一次"
+        assert session.images == []
+        assert session.settings == {"a": 1}
+        assert session.status == SessionStatus.FEEDBACK_SUBMITTED
+        assert [m["code"] for m in session.websocket.sent] == [
+            "feedback.alreadySubmitted"
+        ]
+
 
 class TestWebUIRoutes:
     """Web UI 路由測試"""
 
     @pytest.mark.asyncio
-    async def test_index_route_no_session(self, web_ui_manager):
+    async def test_index_route_no_session(self, web_client):
         """測試主頁路由（無會話）"""
-        from fastapi.testclient import TestClient
-
-        client = TestClient(web_ui_manager.app)
-        response = client.get("/")
+        response = web_client.get("/")
 
         assert response.status_code == 200
         assert "MCP Feedback Enhanced" in response.text
 
     @pytest.mark.asyncio
-    async def test_index_route_with_session(self, web_ui_manager, test_project_dir):
+    async def test_index_route_with_session(
+        self, web_ui_manager, web_client, test_project_dir
+    ):
         """測試主頁路由（有會話）"""
-        from fastapi.testclient import TestClient
-
         # 創建會話
         web_ui_manager.create_session(
             str(test_project_dir), TestData.SAMPLE_SESSION["summary"]
         )
 
-        client = TestClient(web_ui_manager.app)
-        response = client.get("/")
+        response = web_client.get("/")
 
         assert response.status_code == 200
         assert TestData.SAMPLE_SESSION["summary"] in response.text
 
     @pytest.mark.asyncio
-    async def test_api_current_session(self, web_ui_manager, test_project_dir):
+    async def test_api_current_session(
+        self, web_ui_manager, web_client, test_project_dir
+    ):
         """測試當前會話 API"""
-        from fastapi.testclient import TestClient
-
         # 創建會話
         session_id = web_ui_manager.create_session(
             str(test_project_dir), TestData.SAMPLE_SESSION["summary"]
         )
 
-        client = TestClient(web_ui_manager.app)
-        response = client.get("/api/current-session")
+        response = web_client.get("/api/current-session")
 
         assert response.status_code == 200
         data = response.json()

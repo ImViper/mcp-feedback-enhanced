@@ -81,7 +81,7 @@ class TestErrorHandler:
 
         assert "❌" in result
         assert (
-            "網絡連接出現問題" in result
+            "網路連線出現問題" in result
             or "网络连接出现问题" in result
             or "Network connection issue" in result
         )
@@ -106,19 +106,6 @@ class TestErrorHandler:
         assert "ValueError" in result
         assert "Invalid input" in result
 
-    def test_get_error_solutions(self):
-        """測試獲取錯誤解決方案"""
-        solutions = ErrorHandler.get_error_solutions(ErrorType.NETWORK)
-
-        assert isinstance(solutions, list)
-        assert len(solutions) > 0
-        # 應該包含網絡相關的解決方案
-        solutions_text = " ".join(solutions).lower()
-        assert any(
-            keyword in solutions_text
-            for keyword in ["網絡", "网络", "network", "連接", "连接", "connection"]
-        )
-
     def test_log_error_with_context(self):
         """測試帶上下文的錯誤記錄"""
         error = Exception("Test error")
@@ -130,52 +117,46 @@ class TestErrorHandler:
         assert error_id.startswith("ERR_")
         assert len(error_id.split("_")) == 3  # ERR_timestamp_id
 
-    def test_create_error_response(self):
-        """測試創建標準化錯誤響應"""
-        error = ConnectionError("Network error")
-        context = {"operation": "網絡請求"}
-
-        response = ErrorHandler.create_error_response(error, context=context)
-
-        assert isinstance(response, dict)
-        assert response["success"] is False
-        assert "error_id" in response
-        assert "error_type" in response
-        assert "message" in response
-        assert response["error_type"] == ErrorType.NETWORK.value
-        assert "solutions" in response
-
-    def test_create_error_response_for_user(self):
-        """測試為用戶界面創建錯誤響應"""
-        error = FileNotFoundError("File not found")
-
-        response = ErrorHandler.create_error_response(error, for_user=True)
-
-        assert response["success"] is False
-        assert "context" not in response  # 用戶界面不應包含技術上下文
-        assert "❌" in response["message"]  # 應該包含用戶友好的格式
-
-    @patch(
-        "mcp_feedback_enhanced.utils.error_handler.ErrorHandler.get_i18n_error_message"
+    @pytest.mark.parametrize(
+        ("language", "expected"),
+        [
+            ("zh-TW", "網路連線出現問題"),
+            ("zh-CN", "网络连接出现问题"),
+            ("en", "Network connection issue"),
+        ],
     )
-    def test_language_support(self, mock_get_message):
-        """測試多語言支持"""
-        error = ConnectionError("Network error")
+    def test_language_support(self, language, expected):
+        """錯誤訊息依介面語言從內建訊息表取得"""
+        with patch.object(ErrorHandler, "get_current_language", return_value=language):
+            assert ErrorHandler.get_error_message(ErrorType.NETWORK) == expected
+            result = ErrorHandler.format_user_error(ConnectionError("Network error"))
+        assert result.startswith(f"❌ {expected}")
 
-        # 測試繁體中文
-        mock_get_message.return_value = "網絡連接出現問題"
-        result = ErrorHandler.format_user_error(error)
-        assert "網絡連接出現問題" in result
-
-        # 測試簡體中文
-        mock_get_message.return_value = "网络连接出现问题"
-        result = ErrorHandler.format_user_error(error)
-        assert "网络连接出现问题" in result
-
-        # 測試英文
-        mock_get_message.return_value = "Network connection issue"
-        result = ErrorHandler.format_user_error(error)
-        assert "Network connection issue" in result
+    @pytest.mark.parametrize(
+        ("language", "expected_lines"),
+        [
+            ("zh-TW", ["操作：load", "檔案：/a.txt", "技術細節：ValueError: boom"]),
+            ("zh-CN", ["操作：load", "文件：/a.txt", "技术细节：ValueError: boom"]),
+            (
+                "en",
+                [
+                    "Operation: load",
+                    "File: /a.txt",
+                    "Technical details: ValueError: boom",
+                ],
+            ),
+        ],
+    )
+    def test_context_labels_follow_language(self, language, expected_lines):
+        """上下文前綴依介面語言分開：簡中不能出現繁中的「檔案：」「技術細節：」"""
+        with patch.object(ErrorHandler, "get_current_language", return_value=language):
+            result = ErrorHandler.format_user_error(
+                ValueError("boom"),
+                error_type=ErrorType.FILE_IO,
+                context={"operation": "load", "file_path": "/a.txt"},
+                include_technical=True,
+            )
+        assert result.splitlines()[1:] == expected_lines
 
     def test_error_severity_logging(self):
         """測試錯誤嚴重程度記錄"""
@@ -198,20 +179,6 @@ class TestErrorHandler:
 
         # 測試語言代碼格式
         assert language in ["zh-TW", "zh-CN", "en"] or "-" in language
-
-    def test_i18n_integration(self):
-        """測試國際化系統集成"""
-        # 測試當 i18n 系統不可用時的回退
-        error_type = ErrorType.NETWORK
-
-        # 測試獲取錯誤信息
-        message = ErrorHandler.get_i18n_error_message(error_type)
-        assert isinstance(message, str)
-        assert len(message) > 0
-
-        # 測試獲取解決方案
-        solutions = ErrorHandler.get_i18n_error_solutions(error_type)
-        assert isinstance(solutions, list)
 
     def test_error_context_preservation(self):
         """測試錯誤上下文保存"""
@@ -243,17 +210,14 @@ class TestErrorHandler:
         # 這些操作不應該影響 stdout
         error_id = ErrorHandler.log_error_with_context(error, context=context)
         user_message = ErrorHandler.format_user_error(error)
-        response = ErrorHandler.create_error_response(error)
 
         # 驗證返回值類型正確
         assert isinstance(error_id, str)
         assert isinstance(user_message, str)
-        assert isinstance(response, dict)
 
         # 驗證不會拋出異常
         assert error_id.startswith("ERR_")
         assert "❌" in user_message
-        assert response["success"] is False
 
 
 if __name__ == "__main__":

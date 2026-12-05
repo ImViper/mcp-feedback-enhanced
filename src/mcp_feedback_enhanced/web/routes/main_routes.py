@@ -6,16 +6,25 @@
 設置 Web UI 的主要路由和處理邏輯。
 """
 
+import ipaddress
 import json
+import secrets
 import time
 from pathlib import Path
 from typing import TYPE_CHECKING
+from urllib.parse import urlsplit
 
 from fastapi import Request, WebSocket, WebSocketDisconnect
-from fastapi.responses import HTMLResponse, JSONResponse
+from fastapi.responses import (
+    HTMLResponse,
+    JSONResponse,
+    PlainTextResponse,
+    RedirectResponse,
+)
 
 from ... import __version__
 from ...debug import web_debug_log as debug_log
+from ...i18n import get_forced_language
 from ..constants import get_message_code as get_msg_code
 
 
@@ -45,6 +54,147 @@ def load_user_layout_settings() -> str:
         return "combined-vertical"
 
 
+# 本服務只給本機（或 SSH 轉送後）的瀏覽器用。每個 HTTP 請求與 /ws 依序過三道檢查：
+# 1. Host（GHSA-r627-jm6x-pj5r）：DNS rebinding 把攻擊者的網域改指向 127.0.0.1 後，
+#    瀏覽器把它當同源，但 Host 一定是攻擊者的網域名稱。
+# 2. token：每次啟動產生一個，只放在開給瀏覽器的網址，換成 HttpOnly cookie 後才驗證。
+# 3. Origin 與 Content-Type：只查會改狀態的請求與 /ws。瀏覽器開 WebSocket、送 simple
+#    request 都不受 same-origin policy 限制（CSWSH、GHSA-x999-258q-h9mh）。
+# 非瀏覽器客戶端不會送 Origin，這種情況放行。桌面殼在視窗頂層直接載入
+# http://127.0.0.1:<port>，Origin 本來就等於 Host，不需要另外放行。
+_AUTH_COOKIE_PREFIX = "mcp_feedback_token_"
+_NO_STORE = {"Cache-Control": "no-store"}
+# 不回顯 Host 值，只說怎麼改
+_INVALID_HOST_MESSAGE = (
+    "Invalid Host header. Open the Web UI by IP address or localhost,"
+    " or list this host name in MCP_WEB_ALLOWED_HOSTS."
+)
+
+
+def _split_host(host_header: str) -> tuple[str, int | None]:
+    """拆出 Host header 的主機名稱（小寫）與埠；不是 host[:port] 格式時丟 ValueError"""
+    parts = urlsplit(f"//{host_header}")
+    # netloc 必須是整個值：連空的 ?、# 或 / 都不收；也不收 userinfo
+    if parts.netloc != host_header or parts.username is not None:
+        raise ValueError(f"not a host[:port]: {host_header!r}")
+    return (parts.hostname or "").lower(), parts.port
+
+
+def is_allowed_host(
+    host_header: str, bound_host: str, extra_hosts: frozenset[str]
+) -> bool:
+    """判斷請求的 Host header 是否可信（擋 DNS rebinding）
+
+    放行 localhost、任何 IP 位址、綁定的主機，以及 MCP_WEB_ALLOWED_HOSTS 列的名稱。
+    rebinding 的 Host 一定是攻擊者的網域名稱，IP 位址不可能是 rebinding。
+    不比埠：SSH 轉送的本機埠可以和伺服器埠不同。
+    """
+    try:
+        hostname, _ = _split_host(host_header)
+    except ValueError:
+        return False
+    if not hostname:
+        return False
+    if hostname in ("localhost", bound_host.lower()) or hostname in extra_hosts:
+        return True
+    try:
+        ipaddress.ip_address(hostname)
+    except ValueError:
+        return False
+    return True
+
+
+def token_cookie_name(host_header: str) -> str:
+    """token cookie 的名稱；host_header 必須已通過 is_allowed_host
+
+    cookie 不分埠，用瀏覽器看到的埠命名，同一主機上的多個伺服器與 SSH 轉送才不會互蓋。
+    """
+    _, port = _split_host(host_header)
+    return f"{_AUTH_COOKIE_PREFIX}{port or ''}"
+
+
+def _token_matches(candidate: str | None, token: str) -> bool:
+    # 先編碼：compare_digest 遇到非 ASCII 的 str 會丟 TypeError
+    return candidate is not None and secrets.compare_digest(
+        candidate.encode(), token.encode()
+    )
+
+
+def is_allowed_origin(origin: str, host_header: str) -> bool:
+    """判斷瀏覽器請求的 Origin 是否可信（/ws 與會改狀態的 HTTP 請求共用）
+
+    Origin 必須與瀏覽器連上的 host:port（Host header）同源。
+    host_header 必須已通過 is_allowed_host，否則 rebinding 後 Origin 一樣等於 Host。
+
+    Args:
+        origin: 請求的 Origin header（空字串代表未提供）
+        host_header: 請求的 Host header
+
+    Returns:
+        bool: True 表示允許
+    """
+    # 非瀏覽器客戶端（CLI 工具等）不會帶 Origin
+    if not origin:
+        return True
+
+    parts = urlsplit(origin)
+    if parts.scheme not in ("http", "https"):
+        return False
+    try:
+        origin_port = parts.port
+        target = _split_host(host_header)
+    except ValueError:
+        return False
+    hostname = (parts.hostname or "").lower()
+    return bool(hostname) and (hostname, origin_port) == target
+
+
+# 沒有有效 token 時的說明頁。只有 /?token= 正確才轉址，所以不會轉址迴圈
+_AUTH_REQUIRED_PAGE = """<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MCP Feedback Enhanced</title>
+</head>
+<body style="font-family: system-ui, sans-serif; max-width: 44rem; margin: 3rem auto;
+ padding: 0 1rem; line-height: 1.6">
+<h1>This address needs a token</h1>
+<p>MCP Feedback Enhanced makes a new token each time it starts.</p>
+<ol>
+<li>Ask the AI to call <code>interactive_feedback</code> again.
+ The browser opens the correct address.</li>
+<li>Remote (SSH) work: copy the address with <code>?token=</code> from the MCP log,
+ then change the host and port to the ones you forward.</li>
+<li>Allow cookies for this site.</li>
+</ol>
+<hr>
+<h2>這個網址需要 token</h2>
+<p>MCP Feedback Enhanced 每次啟動都會產生新的 token。</p>
+<ol>
+<li>讓 AI 再呼叫一次 <code>interactive_feedback</code>，瀏覽器會自動開啟正確的網址。</li>
+<li>遠端（SSH）開發：從 MCP log 複製含 <code>?token=</code> 的網址，
+把主機與埠換成你轉送的位址。</li>
+<li>瀏覽器要允許這個網站的 cookie。</li>
+</ol>
+<hr>
+<h2>这个网址需要 token</h2>
+<p>MCP Feedback Enhanced 每次启动都会生成新的 token。</p>
+<ol>
+<li>让 AI 再调用一次 <code>interactive_feedback</code>，浏览器会自动打开正确的网址。</li>
+<li>远程（SSH）开发：从 MCP log 复制含 <code>?token=</code> 的网址，
+把主机与端口换成你转发的地址。</li>
+<li>浏览器要允许这个网站的 cookie。</li>
+</ol>
+</body>
+</html>
+"""
+
+
+# 不會改狀態的方法；其餘方法打 /api/* 都要通過 guard_requests 的 Origin 與 Content-Type 檢查
+_SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
+
+
 # 使用統一的訊息代碼系統
 # 從 ..constants 導入的 get_msg_code 函數會處理所有訊息代碼
 # 舊的 key 會自動映射到新的常量
@@ -52,6 +202,62 @@ def load_user_layout_settings() -> str:
 
 def setup_routes(manager: "WebUIManager"):
     """設置路由"""
+
+    @manager.app.middleware("http")
+    async def guard_requests(request: Request, call_next):
+        """每個 HTTP 請求依序查 Host、token、Origin 與 Content-Type
+
+        最後註冊，所以在最外層；之後新增的路由也自動受保護，不必各自檢查。
+        跨站網頁不需 preflight 就能送出 text/plain 等 simple request；
+        要求 application/json 會逼它先 preflight，而本服務不核准任何 CORS。
+        """
+        path = request.scope["path"]  # 與路由比對用的值相同，不經 Host 重組的 URL
+        host_header = request.headers.get("host", "")
+        if not is_allowed_host(host_header, manager.host, manager.allowed_hosts):
+            debug_log(f"拒絕 Host 不受信任的 {request.method} {path}")
+            return PlainTextResponse(_INVALID_HOST_MESSAGE, status_code=400)
+
+        # 通知圖示等靜態檔不保證帶 cookie，也沒有會話資料
+        if not path.startswith("/static/"):
+            cookie_name = token_cookie_name(host_header)
+            if request.method == "GET" and path == "/":
+                query_token = request.query_params.get("token")
+                if _token_matches(query_token, manager.auth_token):
+                    # 換成 cookie 再轉回 /，token 不留在網址列與 Referer
+                    response = RedirectResponse("/", status_code=303, headers=_NO_STORE)
+                    response.set_cookie(
+                        cookie_name, manager.auth_token, httponly=True, samesite="lax"
+                    )
+                    return response
+            if not _token_matches(request.cookies.get(cookie_name), manager.auth_token):
+                debug_log(f"拒絕沒有有效 token 的 {request.method} {path}")
+                if path.startswith("/api/"):
+                    return JSONResponse(
+                        status_code=401,
+                        content={"error": "Invalid or missing token"},
+                        headers=_NO_STORE,
+                    )
+                return HTMLResponse(
+                    _AUTH_REQUIRED_PAGE, status_code=401, headers=_NO_STORE
+                )
+
+        if request.method not in _SAFE_METHODS and path.startswith("/api/"):
+            origin = request.headers.get("origin", "")
+            if not is_allowed_origin(origin, host_header):
+                debug_log(f"拒絕來源不受信任的 {request.method} {path}")
+                return JSONResponse(
+                    status_code=403, content={"error": "Origin not allowed"}
+                )
+            content_type = request.headers.get("content-type", "")
+            if content_type.split(";")[0].strip().lower() != "application/json":
+                return JSONResponse(
+                    status_code=415,
+                    content={"error": "Content-Type must be application/json"},
+                )
+        response = await call_next(request)
+        # 同主機其他埠的網頁與本服務同站，iframe 會帶著 cookie 載入；一律不給嵌入（#270）
+        response.headers["Content-Security-Policy"] = "frame-ancestors 'none'"
+        return response
 
     @manager.app.get("/", response_class=HTMLResponse)
     async def index(request: Request):
@@ -62,12 +268,13 @@ def setup_routes(manager: "WebUIManager"):
         if not current_session:
             # 沒有活躍會話時顯示等待頁面
             return manager.templates.TemplateResponse(
+                request,
                 "index.html",
-                {
-                    "request": request,
+                context={
                     "title": "MCP Feedback Enhanced",
                     "has_session": False,
                     "version": __version__,
+                    "forced_language": get_forced_language(),
                 },
             )
 
@@ -76,15 +283,17 @@ def setup_routes(manager: "WebUIManager"):
         layout_mode = load_user_layout_settings()
 
         return manager.templates.TemplateResponse(
+            request,
             "feedback.html",
-            {
-                "request": request,
+            context={
+                "session_id": current_session.session_id,
                 "project_directory": current_session.project_directory,
                 "summary": current_session.summary,
                 "title": "Interactive Feedback - 回饋收集",
                 "version": __version__,
                 "has_session": True,
                 "layout_mode": layout_mode,
+                "forced_language": get_forced_language(),
             },
         )
 
@@ -172,7 +381,6 @@ def setup_routes(manager: "WebUIManager"):
                 "project_directory": current_session.project_directory,
                 "summary": current_session.summary,
                 "feedback_completed": current_session.feedback_completed.is_set(),
-                "command_logs": current_session.command_logs,
                 "images_count": len(current_session.images),
             }
         )
@@ -219,11 +427,16 @@ def setup_routes(manager: "WebUIManager"):
 
     @manager.app.post("/api/add-user-message")
     async def add_user_message(request: Request):
-        """添加用戶消息到當前會話"""
+        """添加用戶消息到前端指定的會話，沒指定時用當前會話"""
 
         try:
             data = await request.json()
-            current_session = manager.get_current_session()
+            # 前一個會話送出後，排隊的下一個會話馬上變成當前會話；這則訊息若晚到，
+            # 要記回前端當時顯示的那個會話（#142）
+            current_session = (
+                manager.get_session(data.get("session_id"))
+                or manager.get_current_session()
+            )
 
             if not current_session:
                 return JSONResponse(
@@ -258,6 +471,25 @@ def setup_routes(manager: "WebUIManager"):
     @manager.app.websocket("/ws")
     async def websocket_endpoint(websocket: WebSocket, lang: str = "zh-TW"):
         """WebSocket 端點 - 重構後移除 session_id 依賴"""
+        # accept() 之前依序驗證 Host、token、Origin，避免 DNS rebinding 與
+        # 惡意網頁從使用者瀏覽器劫持此連線（CSWSH）
+        host_header = websocket.headers.get("host", "")
+        if not is_allowed_host(host_header, manager.host, manager.allowed_hosts):
+            debug_log("拒絕 Host 不受信任的 WebSocket 連線")
+            await websocket.close(code=4000, reason="Host not allowed")
+            return
+        if not _token_matches(
+            websocket.cookies.get(token_cookie_name(host_header)), manager.auth_token
+        ):
+            debug_log("拒絕沒有有效 token 的 WebSocket 連線")
+            await websocket.close(code=4001, reason="Invalid or missing token")
+            return
+        origin = websocket.headers.get("origin", "")
+        if not is_allowed_origin(origin, host_header):
+            debug_log(f"拒絕來源不受信任的 WebSocket 連線: {origin!r}")
+            await websocket.close(code=4003, reason="Origin not allowed")
+            return
+
         # 獲取當前活躍會話
         session = manager.get_current_session()
         if not session:
@@ -274,6 +506,7 @@ def setup_routes(manager: "WebUIManager"):
             debug_log("會話已有 WebSocket 連接，替換為新連接")
 
         session.websocket = websocket
+        session.on_client_connected()
         debug_log(f"WebSocket 連接建立: 當前活躍會話 {session.session_id}")
 
         # 發送連接成功消息
@@ -332,10 +565,12 @@ def setup_routes(manager: "WebUIManager"):
         except Exception as e:
             debug_log(f"WebSocket 錯誤: {e}")
         finally:
-            # 安全清理 WebSocket 連接
+            # 安全清理 WebSocket 連接；若這是會話目前登記的連線，
+            # 啟動斷線寬限，逾期未重連即視為使用者關閉介面（#162）
             current_session = manager.get_current_session()
             if current_session and current_session.websocket == websocket:
                 current_session.websocket = None
+                current_session.on_client_disconnected()
                 debug_log("已清理會話中的 WebSocket 連接")
 
     @manager.app.post("/api/save-settings")
@@ -626,12 +861,6 @@ async def handle_websocket_message(manager: "WebUIManager", session, data: dict)
         settings = data.get("settings", {})
         await session.submit_feedback(feedback, images, settings)
 
-    elif message_type == "run_command":
-        # 執行命令
-        command = data.get("command", "")
-        if command.strip():
-            await session.run_command(command)
-
     elif message_type == "get_status":
         # 獲取會話狀態
         if session.websocket:
@@ -661,8 +890,9 @@ async def handle_websocket_message(manager: "WebUIManager", session, data: dict)
                 debug_log(f"發送心跳回應失敗: {e}")
 
     elif message_type == "user_timeout":
-        # 用戶設置的超時已到
+        # 用戶設置的超時已到。先寫明原因：wait_for_feedback 會把它原樣回給 AI
         debug_log(f"收到用戶超時通知: {session.session_id}")
+        session.status_message = "使用者設定的會話逾時"
         # 清理會話資源
         await session._cleanup_resources_on_timeout()
         # 重構：不再自動停止服務器，保持服務器運行以支援持久性
@@ -685,14 +915,3 @@ async def handle_websocket_message(manager: "WebUIManager", session, data: dict)
 
     else:
         debug_log(f"未知的消息類型: {message_type}")
-
-
-async def _delayed_server_stop(manager: "WebUIManager"):
-    """延遲停止服務器"""
-    import asyncio
-
-    await asyncio.sleep(5)  # 等待 5 秒讓前端有時間關閉
-    from ..main import stop_web_ui
-
-    stop_web_ui()
-    debug_log("Web UI 服務器已因用戶超時而停止")

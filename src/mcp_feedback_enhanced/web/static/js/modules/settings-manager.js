@@ -17,20 +17,25 @@
         new window.MCPFeedback.Logger({ moduleName: 'SettingsManager' }) :
         console;
 
+    function isLanguageForced() {
+        return Boolean(window.i18nManager && window.i18nManager.isLanguageForced());
+    }
+
+    // 翻譯；i18n 還沒載入或缺 key 時用繁中預設字串
+    function t(key, fallback) {
+        return window.i18nManager ? window.i18nManager.t(key, fallback) : fallback;
+    }
+
     /**
      * 設定管理器建構函數
      */
     function SettingsManager(options) {
         options = options || {};
         
-        // 從 i18nManager 獲取當前語言作為預設值
-        const defaultLanguage = window.i18nManager ? window.i18nManager.getCurrentLanguage() : 'zh-TW';
-        
-        // 預設設定
+        // 預設設定；language 不給預設值，只有使用者切換語言才寫進 ui_settings.json
         this.defaultSettings = {
             layoutMode: 'combined-vertical',
             autoClose: false,
-            language: defaultLanguage,  // 使用 i18nManager 的當前語言
             imageSizeLimit: 0,
             enableBase64Detail: false,
             // 移除 activeTab - 頁籤切換無需持久化
@@ -53,11 +58,7 @@
             combinedFeedbackTextHeight: 150, // combinedFeedbackText textarea 的高度（px）
             // 會話超時設定
             sessionTimeoutEnabled: false,  // 預設關閉
-            sessionTimeoutSeconds: 3600,   // 預設 1 小時（秒）
-            // 自動執行命令設定
-            autoCommandEnabled: true,      // 是否啟用自動執行命令
-            commandOnNewSession: '',       // 新會話建立時執行的命令
-            commandOnFeedbackSubmit: ''    // 提交回饋後執行的命令
+            sessionTimeoutSeconds: 3600    // 預設 1 小時（秒）
         };
         
         // 當前設定
@@ -91,15 +92,7 @@
                         self.currentSettings = Utils.deepClone(self.defaultSettings);
                     }
                     
-                    // 同步語言設定到 i18nManager
-                    if (self.currentSettings.language && window.i18nManager) {
-                        const currentI18nLanguage = window.i18nManager.getCurrentLanguage();
-                        if (self.currentSettings.language !== currentI18nLanguage) {
-                            console.log('🔧 SettingsManager.loadSettings: 同步語言設定到 i18nManager');
-                            console.log('  從:', currentI18nLanguage, '到:', self.currentSettings.language);
-                            window.i18nManager.setLanguage(self.currentSettings.language);
-                        }
-                    }
+                    self.applySavedLanguage();
                     
                     resolve(self.currentSettings);
                 })
@@ -227,6 +220,14 @@
      * 設置設定值
      */
     SettingsManager.prototype.set = function(key, value) {
+        if (key === 'language' && isLanguageForced()) {
+            // MCP_LANGUAGE 指定期間只切換目前頁面，不改也不存 ui_settings.json 的 language
+            if (value !== window.i18nManager.getCurrentLanguage()) {
+                this.handleLanguageChange(value);
+            }
+            return this;
+        }
+
         const oldValue = this.currentSettings[key];
         this.currentSettings[key] = value;
 
@@ -250,6 +251,10 @@
         
         for (const key in settings) {
             if (settings.hasOwnProperty(key)) {
+                // MCP_LANGUAGE 指定期間不改 language；目前沒有呼叫者批次設定語言
+                if (key === 'language' && isLanguageForced()) {
+                    continue;
+                }
                 this.currentSettings[key] = settings[key];
                 
                 if (key === 'language' && oldLanguage !== settings[key]) {
@@ -295,8 +300,12 @@
     SettingsManager.prototype.resetSettings = function() {
         console.log('重置所有設定');
 
-        // 重置為預設值
+        // 重置為預設值；MCP_LANGUAGE 指定期間保留檔案原本的 language
+        const savedLanguage = this.currentSettings.language;
         this.currentSettings = Utils.deepClone(this.defaultSettings);
+        if (isLanguageForced() && savedLanguage !== undefined) {
+            this.currentSettings.language = savedLanguage;
+        }
 
         // 立即保存重置後的設定到伺服器
         this.saveToServer();
@@ -319,15 +328,15 @@
         if (settings.autoSubmitTimeout !== undefined) {
             const timeout = parseInt(settings.autoSubmitTimeout);
             if (isNaN(timeout) || timeout < 1) {
-                errors.push('自動提交時間必須大於等於 1 秒');
+                errors.push(t('autoSubmit.timeoutTooShort', '自動提交時間必須大於等於 1 秒'));
             } else if (timeout > 86400) { // 24 小時
-                errors.push('自動提交時間不能超過 24 小時');
+                errors.push(t('autoSubmit.timeoutTooLong', '自動提交時間不能超過 24 小時'));
             }
         }
 
         // 驗證提示詞 ID
         if (settings.autoSubmitEnabled && !settings.autoSubmitPromptId) {
-            errors.push('啟用自動提交時必須選擇一個提示詞');
+            errors.push(t('settingsUI.autoCommitNoPrompt', '請先選擇一個提示詞作為自動提交內容'));
         }
 
         return errors;
@@ -459,27 +468,24 @@
      * 應用語言設定
      */
     SettingsManager.prototype.applyLanguageSettings = function() {
-        if (this.currentSettings.language && window.i18nManager) {
-            const currentI18nLanguage = window.i18nManager.getCurrentLanguage();
-            if (this.currentSettings.language !== currentI18nLanguage) {
-                console.log('應用語言設定: ' + currentI18nLanguage + ' -> ' + this.currentSettings.language);
-                window.i18nManager.setLanguage(this.currentSettings.language);
-            }
-        }
+        this.applySavedLanguage();
 
-        // 更新下拉選單選項
-        const languageSelect = Utils.safeQuerySelector('#settingsLanguageSelect');
-        if (languageSelect) {
-            console.log(`🔧 SettingsManager.applyLanguageSettings: 設置 select.value = ${this.currentSettings.language}`);
-            languageSelect.value = this.currentSettings.language;
-            console.log(`🔧 SettingsManager.applyLanguageSettings: 實際 select.value = ${languageSelect.value}`);
+        // 選單顯示目前頁面實際的語言（指定期間不一定等於檔案裡的 language）
+        if (window.i18nManager) {
+            window.i18nManager.setupLanguageSelectors();
         }
+    };
 
-        // 更新語言選項顯示（兼容舊版卡片式選擇器）
-        const languageOptions = document.querySelectorAll('.language-option');
-        languageOptions.forEach(function(option) {
-            option.classList.toggle('active', option.getAttribute('data-lang') === this.currentSettings.language);
-        }.bind(this));
+    /**
+     * 把 ui_settings.json 的 language 套到介面；MCP_LANGUAGE 指定期間不套用
+     */
+    SettingsManager.prototype.applySavedLanguage = function() {
+        const language = this.currentSettings.language;
+        if (language && window.i18nManager && !isLanguageForced() &&
+            language !== window.i18nManager.getCurrentLanguage()) {
+            console.log('🔧 套用 ui_settings.json 的語言: ' + language);
+            window.i18nManager.setLanguage(language);
+        }
     };
 
     /**
@@ -550,12 +556,13 @@
             // 直接設定 HTML 內容，就像提示詞按鈕一樣
             if (statusIcon) statusIcon.innerHTML = '⏰';
             if (statusText) {
-                const enabledText = window.i18nManager ?
-                    window.i18nManager.t('autoSubmit.enabled', '已啟用') :
-                    '已啟用';
-                statusText.textContent = `${enabledText} (${this.currentSettings.autoSubmitTimeout}秒)`;
+                statusText.textContent = window.i18nManager ?
+                    window.i18nManager.t('autoSubmit.enabledWithTimeout', { seconds: this.currentSettings.autoSubmitTimeout }) :
+                    '已啟用 (' + this.currentSettings.autoSubmitTimeout + '秒)';
             }
             statusElement.className = 'auto-submit-status-btn enabled';
+            // 切換語言時 i18nManager 依 enabled／disabled 與這個秒數重繪狀態文字
+            statusElement.dataset.timeout = this.currentSettings.autoSubmitTimeout;
         } else {
             // 直接設定 HTML 內容，就像提示詞按鈕一樣
             if (statusIcon) statusIcon.innerHTML = '⏸️';
@@ -891,7 +898,7 @@
                 const i18n = window.i18nManager;
                 const confirmMessage = i18n ?
                     i18n.t('sessionHistory.userMessages.confirmClearAll') :
-                    '確定要清空所有會話的用戶訊息記錄嗎？此操作無法復原。';
+                    '確定要清空所有會話的使用者訊息記錄嗎？此操作無法復原。';
 
                 if (confirm(confirmMessage)) {
                     if (window.MCPFeedback && window.MCPFeedback.app && window.MCPFeedback.app.sessionManager) {
@@ -899,7 +906,7 @@
                         if (success) {
                             const successMessage = i18n ?
                                 i18n.t('sessionHistory.userMessages.clearSuccess') :
-                                '用戶訊息記錄已清空';
+                                '使用者訊息記錄已清空';
                             alert(successMessage);
                         }
                     }
@@ -985,7 +992,7 @@
         const resetBtn = Utils.safeQuerySelector('#resetSettingsBtn');
         if (resetBtn) {
             resetBtn.addEventListener('click', function() {
-                if (confirm('確定要重置所有設定嗎？')) {
+                if (confirm(t('settingsUI.resetConfirm', '確定要重設所有設定嗎？'))) {
                     self.resetSettings();
                     self.applyToUI();
                 }

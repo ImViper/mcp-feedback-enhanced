@@ -3,13 +3,11 @@
 
 測試 ResourceManager 類的各項功能，包括：
 - 臨時文件和目錄管理
-- 進程註冊和清理
 - 自動清理機制
 - 資源統計和監控
 """
 
 import os
-import subprocess
 import time
 from unittest.mock import patch
 
@@ -99,43 +97,6 @@ class TestResourceManager:
         os.remove(temp_file)
         os.rmdir(temp_dir)
 
-    def test_register_process_with_popen(self):
-        """測試註冊 Popen 進程"""
-        rm = get_resource_manager()
-
-        # 創建一個簡單的進程
-        process = subprocess.Popen(
-            ["python", "-c", "import time; time.sleep(0.1)"],
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-        )
-
-        # 註冊進程
-        pid = rm.register_process(process, description="測試進程")
-
-        assert pid == process.pid
-        assert pid in rm.processes
-        assert rm.processes[pid]["description"] == "測試進程"
-        assert rm.processes[pid]["process"] is process
-
-        # 等待進程結束
-        process.wait()
-
-    def test_register_process_with_pid(self):
-        """測試註冊 PID"""
-        rm = get_resource_manager()
-
-        # 使用當前進程的 PID
-        current_pid = os.getpid()
-
-        # 註冊 PID
-        registered_pid = rm.register_process(current_pid, description="當前進程")
-
-        assert registered_pid == current_pid
-        assert current_pid in rm.processes
-        assert rm.processes[current_pid]["description"] == "當前進程"
-        assert rm.processes[current_pid]["process"] is None
-
     def test_unregister_temp_file(self):
         """測試取消臨時文件追蹤"""
         rm = get_resource_manager()
@@ -156,24 +117,6 @@ class TestResourceManager:
         # 清理
         if os.path.exists(temp_file):
             os.remove(temp_file)
-
-    def test_unregister_process(self):
-        """測試取消進程追蹤"""
-        rm = get_resource_manager()
-
-        # 註冊進程
-        current_pid = os.getpid()
-        rm.register_process(current_pid, description="測試進程")
-        assert current_pid in rm.processes
-
-        # 取消追蹤
-        result = rm.unregister_process(current_pid)
-        assert result is True
-        assert current_pid not in rm.processes
-
-        # 再次取消追蹤（應該返回 False）
-        result = rm.unregister_process(current_pid)
-        assert result is False
 
     def test_cleanup_temp_files(self):
         """測試清理臨時文件"""
@@ -200,6 +143,16 @@ class TestResourceManager:
         for temp_file in temp_files:
             assert not os.path.exists(temp_file)
             assert temp_file not in rm.temp_files
+
+    def test_cleanup_temp_files_with_future_mtime(self):
+        """mtime 比現在時間晚的剛建立檔案（Windows 常見），max_age=0 仍要清掉"""
+        rm = get_resource_manager()
+        temp_file = rm.create_temp_file(prefix="future_mtime_")
+        future = time.time() + 1
+        os.utime(temp_file, (future, future))
+
+        assert rm.cleanup_temp_files(max_age=0) == 1
+        assert not os.path.exists(temp_file)
 
     def test_cleanup_temp_dirs(self):
         """測試清理臨時目錄"""
@@ -232,10 +185,6 @@ class TestResourceManager:
         temp_file = rm.create_temp_file(prefix="cleanup_all_")
         temp_dir = rm.create_temp_dir(prefix="cleanup_all_")
 
-        # 註冊進程
-        current_pid = os.getpid()
-        rm.register_process(current_pid, description="測試進程", auto_cleanup=False)
-
         # 等待一小段時間讓文件有年齡
         time.sleep(0.1)
 
@@ -245,7 +194,6 @@ class TestResourceManager:
         assert isinstance(results, dict)
         assert "temp_files" in results
         assert "temp_dirs" in results
-        assert "processes" in results
         assert "file_handles" in results
 
         # 檢查文件和目錄是否被清理
@@ -254,9 +202,6 @@ class TestResourceManager:
         assert temp_file not in rm.temp_files
         assert temp_dir not in rm.temp_dirs
 
-        # 進程不應該被清理（auto_cleanup=False）
-        assert current_pid in rm.processes
-
     def test_get_resource_stats(self):
         """測試獲取資源統計"""
         rm = get_resource_manager()
@@ -264,7 +209,6 @@ class TestResourceManager:
         # 創建一些資源
         temp_file = rm.create_temp_file()
         temp_dir = rm.create_temp_dir()
-        rm.register_process(os.getpid(), description="統計測試")
 
         # 獲取統計
         stats = rm.get_resource_stats()
@@ -272,14 +216,12 @@ class TestResourceManager:
         assert isinstance(stats, dict)
         assert "current_temp_files" in stats
         assert "current_temp_dirs" in stats
-        assert "current_processes" in stats
         assert "temp_files_created" in stats
         assert "temp_dirs_created" in stats
         assert "auto_cleanup_enabled" in stats
 
         assert stats["current_temp_files"] >= 1
         assert stats["current_temp_dirs"] >= 1
-        assert stats["current_processes"] >= 1
 
         # 清理
         os.remove(temp_file)
@@ -291,7 +233,6 @@ class TestResourceManager:
 
         # 創建一些資源
         temp_file = rm.create_temp_file(prefix="detail_test_")
-        rm.register_process(os.getpid(), description="詳細信息測試")
 
         # 獲取詳細信息
         info = rm.get_detailed_info()
@@ -299,12 +240,9 @@ class TestResourceManager:
         assert isinstance(info, dict)
         assert "temp_files" in info
         assert "temp_dirs" in info
-        assert "processes" in info
         assert "stats" in info
 
         assert temp_file in info["temp_files"]
-        assert os.getpid() in info["processes"]
-        assert info["processes"][os.getpid()]["description"] == "詳細信息測試"
 
         # 清理
         os.remove(temp_file)
